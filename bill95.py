@@ -19,9 +19,17 @@ SMTP_HOST = "localhost"
 SMTP_PORT = 25  # Default unauthenticated SMTP port
 SMTP_SENDER = "billing@yourdomain.net"
 # ---------------------- RRD 95th percentile calculation ----------------------
+# 95th percentile billing is defined on 5-minute samples.  rrdtool returns the
+# finest archive that covers the WHOLE requested period, so if the RRD keeps
+# 5-minute data for less than a month it silently hands back 30-minute
+# averages, which smooth short bursts away.  See the README for the RRA setting.
+SAMPLE_STEP = 300
+
 def compute_95th(rrd_file, start_ts, end_ts):
+    """Return (95th percentile in Mbps, sample step in seconds, coverage 0-1)."""
     (start, end, step), names, data = rrdtool.fetch(
-        rrd_file, "AVERAGE", "--start", str(start_ts), "--end", str(end_ts)
+        rrd_file, "AVERAGE", "--resolution", str(SAMPLE_STEP),
+        "--start", str(start_ts), "--end", str(end_ts)
     )
 
     if len(names) < 2:
@@ -31,11 +39,15 @@ def compute_95th(rrd_file, start_ts, end_ts):
     combined_vals = [max(row[in_idx], row[out_idx]) for row in data
                      if row[in_idx] is not None and row[out_idx] is not None]
 
+    # Share of the period that actually has samples (a freshly grown RRA, or
+    # a poller outage, leaves empty rows that would otherwise go unnoticed).
+    coverage = len(combined_vals) / len(data) if data else 0.0
+
     if not combined_vals:
-        return 0.0
+        return 0.0, step, coverage
 
     combined_vals = np.array(combined_vals) * 8 / 1e6  # Convert to Mbps
-    return np.percentile(combined_vals, 95)
+    return np.percentile(combined_vals, 95), step, coverage
 
 # ---------------------- Date range calculation ----------------------
 def get_date_range(prev_month=False):
@@ -141,17 +153,30 @@ def main():
     lines = []
     for cust_name, rrd_list in customers.items():
         combined_samples = []
+        coarse_steps = set()
+        coverage = []
         for rrd in rrd_list:
             try:
-                val = compute_95th(rrd, start_ts, end_ts)
+                val, step, cov = compute_95th(rrd, start_ts, end_ts)
                 combined_samples.append(val)
+                coverage.append(cov)
+                if step > SAMPLE_STEP:
+                    coarse_steps.add(step)
             except Exception as e:
                 print(f"Error reading {rrd}: {e}")
         if combined_samples:
             val_95 = max(combined_samples)
         else:
             val_95 = 0.0
-        lines.append(f"{cust_name}: {val_95:.2f} Mbps")
+        line = f"{cust_name}: {val_95:.2f} Mbps"
+        if coarse_steps:
+            mins = ", ".join(str(s // 60) for s in sorted(coarse_steps))
+            line += (f"  [WARNING: only {mins}-minute averages cover this period;"
+                     f" short bursts are under-reported. See README.]")
+        elif coverage and min(coverage) < 0.9:
+            line += (f"  [WARNING: samples cover only {min(coverage):.0%} of"
+                     f" this period.]")
+        lines.append(line)
 
     header = f"95th Percentile Billing Report for {month_label}\n"
     report = header + "\n" + "\n".join(lines)
