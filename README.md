@@ -5,6 +5,14 @@ Generate 95th Percentile values from your customer interfaces in Observium for t
 - Send an email summary or display to the console
 - Generate values for the previous month, or for the current month so far
 
+#### Requirements
+
+Python 3 with PyMySQL, NumPy and the rrdtool bindings.  On Debian/Ubuntu:
+
+```
+apt install python3-pymysql python3-numpy python3-rrdtool
+```
+
 #### Configuration
 
 At the top of bill95.py you'll find SMTP configuration variables.  Here you can specify the from address as well as the SMTP server to use.

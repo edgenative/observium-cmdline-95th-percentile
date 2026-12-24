@@ -6,7 +6,7 @@ import numpy as np
 import rrdtool
 import smtplib
 import re
-import mysql.connector
+import pymysql
 from email.mime.text import MIMEText
 from collections import defaultdict
 import os
@@ -83,8 +83,8 @@ def load_observium_db_config(config_path):
     return db_config
 
 def load_customer_interfaces(db_config, rrd_base="/opt/observium/rrd"):
-    conn = mysql.connector.connect(**db_config)
-    cur = conn.cursor(dictionary=True)
+    conn = pymysql.connect(**db_config)
+    cur = conn.cursor(pymysql.cursors.DictCursor)
 
     # Query interfaces whose ifAlias starts with 'Cust:'
     query = """
